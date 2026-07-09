@@ -260,6 +260,7 @@
   const DESIGN_H = Math.round(DESIGN_W * 16 / 9); // 9:16 story frame → 1012 x 1799
   const PREVIEW_W = 900, EXPORT_W = 1080;         // preview 900x1600, export 1080x1920 (both 9:16)
   const MINZ = 1, MAXZ = 5;                        // 1 = fills the frame (cover); can't zoom out past it
+  const CTA_BOTTOM = 234;                           // design px from bottom → ≈250px on the 1080x1920 export (clears IG's ~155px non-safe zone)
   const INK = "#1c1c1c", WHITE = "#ffffff";
 
   // Two cards, exact Figma positions/sizes (300 x 340, radius 40)
@@ -413,6 +414,27 @@
     c.fillText("years", yx, mid - 4);
     c.fillText("younger", yx, mid + (T.years.lineGap - 4));
     ls(c, "0px");
+
+    // ===== bottom CTA — white pill "withemerald.com →" (kept above IG's non-safe zone) =====
+    const cta = "withemerald.com", cfs = 30, aGap = 14, aW = 27, padX = 30, padY = 21;
+    c.font = font(cfs, 700); ls(c, "-0.2px");
+    const ctw = c.measureText(cta).width;
+    const pillH = cfs + padY * 2, pillW = ctw + aGap + aW + padX * 2;
+    const pillX = (DESIGN_W - pillW) / 2, pillTop = DESIGN_H - CTA_BOTTOM - pillH;
+    c.save();
+    c.shadowColor = "rgba(16,24,40,.24)"; c.shadowBlur = 30; c.shadowOffsetY = 10;
+    roundRect(c, pillX, pillTop, pillW, pillH, pillH / 2); c.fillStyle = WHITE; c.fill();
+    c.restore();
+    const midY = pillTop + pillH / 2, tX = pillX + padX;
+    c.fillStyle = INK; c.textAlign = "left"; c.textBaseline = "middle";
+    c.font = font(cfs, 700); ls(c, "-0.2px");
+    c.fillText(cta, tX, midY + 1); ls(c, "0px");
+    const aX = tX + ctw + aGap, head = 11, hy = 9;                 // right-pointing arrow
+    c.strokeStyle = INK; c.lineWidth = 3.4; c.lineCap = "round"; c.lineJoin = "round";
+    c.beginPath();
+    c.moveTo(aX, midY); c.lineTo(aX + aW, midY);
+    c.moveTo(aX + aW - head, midY - hy); c.lineTo(aX + aW, midY); c.lineTo(aX + aW - head, midY + hy);
+    c.stroke();
 
     c.restore();
   }
