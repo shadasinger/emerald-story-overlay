@@ -67,7 +67,19 @@
   }
   .frame.has-photo { aspect-ratio: auto; }
   #canvas { display: none; width: 100%; height: auto; }
-  .frame.has-photo #canvas { display: block; }
+  .frame.has-photo #canvas { display: block; touch-action: none; cursor: grab; }
+  #canvas.grabbing { cursor: grabbing; }
+  /* zoom controls — bottom-right, only once a photo is added */
+  .zoom { position: absolute; right: 12px; bottom: 12px; z-index: 2; display: none; flex-direction: column; gap: 8px; }
+  .frame.has-photo .zoom { display: flex; }
+  .zbtn {
+    width: 40px; height: 40px; border-radius: 999px; border: 0; cursor: pointer; color: #fff;
+    background: rgba(28,28,28,.55); -webkit-backdrop-filter: blur(10px); backdrop-filter: blur(10px);
+    display: flex; align-items: center; justify-content: center; transition: background .15s ease, transform .04s ease;
+  }
+  .zbtn:hover { background: rgba(28,28,28,.72); }
+  .zbtn:active { transform: scale(.94); }
+  .zbtn svg { display: block; }
 
   /* example (empty state) */
   .example { position: absolute; inset: 0; width: 100%; height: 100%; object-fit: cover; display: block; cursor: pointer; }
@@ -192,6 +204,10 @@
       <div class="cue" aria-hidden="true">
         <span class="cue-pill">Share your Emerald score and BioAge!</span>
       </div>
+      <div class="zoom">
+        <button type="button" class="zbtn" id="zoomIn" aria-label="Zoom in"><svg width="20" height="20" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.4" stroke-linecap="round" aria-hidden="true"><path d="M12 5v14M5 12h14"/></svg></button>
+        <button type="button" class="zbtn" id="zoomOut" aria-label="Zoom out"><svg width="20" height="20" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.4" stroke-linecap="round" aria-hidden="true"><path d="M5 12h14"/></svg></button>
+      </div>
     </div>
   </div>
 
@@ -241,6 +257,9 @@
 
   // ---- Design geometry: Figma frame reference width = 1012px (Frame 1000001591) ----
   const DESIGN_W = 1012;
+  const DESIGN_H = Math.round(DESIGN_W * 16 / 9); // 9:16 story frame → 1012 x 1799
+  const PREVIEW_W = 900, EXPORT_W = 1080;         // preview 900x1600, export 1080x1920 (both 9:16)
+  const MINZ = 1, MAXZ = 5;                        // 1 = fills the frame (cover); can't zoom out past it
   const INK = "#1c1c1c", WHITE = "#ffffff";
 
   // Two cards, exact Figma positions/sizes (300 x 340, radius 40)
@@ -256,7 +275,7 @@
     years:      { gap: 14, size: 24, lineGap: 30 },        // "years / younger"
   };
 
-  const state = { img: null, score: 85, years: 4 };
+  const state = { img: null, score: 85, years: 4, z: 1, ox: 0, oy: 0 };
   const assets = { c1: { img: new Image(), ok: false }, c2: { img: new Image(), ok: false } };
 
   const $ = (id) => document.getElementById(id);
@@ -309,6 +328,33 @@
     c.restore();
   }
 
+  // ---- photo pan/zoom (design coords) — the photo always covers the 9:16 frame ----
+  function photoDraw() {
+    const img = state.img;
+    const cover = Math.max(DESIGN_W / img.width, DESIGN_H / img.height);
+    const s = cover * state.z;
+    const dW = img.width * s, dH = img.height * s;
+    const mx = (dW - DESIGN_W) / 2, my = (dH - DESIGN_H) / 2; // max pan each direction
+    state.ox = Math.max(-mx, Math.min(mx, state.ox));
+    state.oy = Math.max(-my, Math.min(my, state.oy));
+    return { dx: (DESIGN_W - dW) / 2 + state.ox, dy: (DESIGN_H - dH) / 2 + state.oy, dW, dH };
+  }
+  const clampZ = (z) => Math.max(MINZ, Math.min(MAXZ, z));
+  // zoom by ratio, keeping the point under (screenX,screenY) fixed
+  function zoomAt(ratio, screenX, screenY) {
+    if (!state.img) return;
+    const p = photoDraw();
+    const rect = canvas.getBoundingClientRect();
+    const fx = (screenX - rect.left) * (DESIGN_W / rect.width);
+    const fy = (screenY - rect.top) * (DESIGN_H / rect.height);
+    const nz = clampZ(state.z * ratio), applied = nz / state.z;
+    const dW2 = p.dW * applied, dH2 = p.dH * applied;
+    const dx2 = fx - applied * (fx - p.dx), dy2 = fy - applied * (fy - p.dy);
+    state.z = nz;
+    state.ox = dx2 - (DESIGN_W - dW2) / 2;
+    state.oy = dy2 - (DESIGN_H - dH2) / 2;
+  }
+
   // ---- main render (used for preview + export) ----
   function render(c, W, H) {
     const S = W / DESIGN_W;
@@ -316,7 +362,7 @@
     c.save(); c.scale(S, S);
     const w = W / S, h = H / S;
 
-    if (state.img) drawCover(c, state.img, 0, 0, w, h);
+    if (state.img) { const p = photoDraw(); c.drawImage(state.img, p.dx, p.dy, p.dW, p.dH); }
     else { c.fillStyle = "#c9d2d4"; c.fillRect(0, 0, w, h); }
 
     // shared soft shadow for both cards
@@ -371,25 +417,18 @@
     c.restore();
   }
 
-  // ---- sizing ----
-  function previewSize() {
-    if (!state.img) return { W: 1012, H: 1350 };
-    const cap = 1400, W = Math.min(state.img.width, cap);
-    return { W, H: Math.round(W * state.img.height / state.img.width) };
-  }
+  // ---- sizing (always 9:16) ----
+  const storyH = (W) => Math.round(W * DESIGN_H / DESIGN_W);
   function redraw() {
-    const { W, H } = previewSize();
+    const W = PREVIEW_W, H = storyH(W);
     canvas.width = W; canvas.height = H;
     render(ctx, W, H);
   }
 
-  // full-resolution export → a File built SYNCHRONOUSLY, so the tap's user
+  // full-resolution 9:16 export → a File built SYNCHRONOUSLY, so the tap's user
   // activation survives (iOS Safari rejects navigator.share after an async gap).
-  const MAX_EXPORT = 4096; // cap longest side — iOS Safari canvas area limit ≈16.7 MP
   function renderFull() {
-    let w = state.img.width, h = state.img.height;
-    const scale = Math.min(1, MAX_EXPORT / Math.max(w, h));
-    w = Math.max(1, Math.round(w * scale)); h = Math.max(1, Math.round(h * scale));
+    const w = EXPORT_W, h = storyH(EXPORT_W);
     const off = document.createElement("canvas");
     off.width = w; off.height = h;
     render(off.getContext("2d"), w, h);
@@ -430,7 +469,7 @@
   // ---- image load ----
   function loadSrc(src) {
     const img = new Image();
-    img.onload = () => { state.img = img; setReady(true); redraw(); };
+    img.onload = () => { state.img = img; state.z = 1; state.ox = 0; state.oy = 0; setReady(true); redraw(); };
     img.onerror = () => toast("That image couldn't be loaded — try a JPG or PNG");
     img.src = src;
   }
@@ -465,6 +504,57 @@
   ["dragleave", "drop"].forEach((ev) => frame.addEventListener(ev, (e) => { e.preventDefault(); if (ev !== "dragover") frame.classList.remove("hot"); }));
   frame.addEventListener("drop", (e) => { const f = e.dataTransfer.files?.[0]; if (f) loadFile(f); });
   window.addEventListener("paste", (e) => { const it = [...(e.clipboardData?.items || [])].find((i) => i.type.startsWith("image/")); if (it) loadFile(it.getAsFile()); });
+
+  // ---- reposition the photo: drag to pan, pinch / wheel / buttons to zoom ----
+  const toDesignDX = (screenDX) => screenDX * (DESIGN_W / canvas.clientWidth);
+  const pointers = new Map();
+  let pinchPrev = null;
+  canvas.addEventListener("pointerdown", (e) => {
+    if (!state.img) return;
+    try { canvas.setPointerCapture(e.pointerId); } catch (_) {}
+    pointers.set(e.pointerId, { x: e.clientX, y: e.clientY });
+    canvas.classList.add("grabbing");
+  });
+  canvas.addEventListener("pointermove", (e) => {
+    if (!state.img || !pointers.has(e.pointerId)) return;
+    const prev = pointers.get(e.pointerId);
+    pointers.set(e.pointerId, { x: e.clientX, y: e.clientY });
+    if (pointers.size === 1) {                                   // one finger → pan
+      state.ox += toDesignDX(e.clientX - prev.x);
+      state.oy += toDesignDX(e.clientY - prev.y);
+      redraw();
+    } else if (pointers.size === 2) {                            // two fingers → pinch zoom
+      const p = [...pointers.values()];
+      const dist = Math.hypot(p[0].x - p[1].x, p[0].y - p[1].y);
+      const cx = (p[0].x + p[1].x) / 2, cy = (p[0].y + p[1].y) / 2;
+      if (pinchPrev) {
+        zoomAt(dist / pinchPrev.dist, cx, cy);
+        state.ox += toDesignDX(cx - pinchPrev.cx);
+        state.oy += toDesignDX(cy - pinchPrev.cy);
+        redraw();
+      }
+      pinchPrev = { dist, cx, cy };
+    }
+  });
+  const endPointer = (e) => {
+    pointers.delete(e.pointerId);
+    if (pointers.size < 2) pinchPrev = null;
+    if (pointers.size === 0) canvas.classList.remove("grabbing");
+  };
+  canvas.addEventListener("pointerup", endPointer);
+  canvas.addEventListener("pointercancel", endPointer);
+  canvas.addEventListener("wheel", (e) => {
+    if (!state.img) return;
+    e.preventDefault();
+    zoomAt(e.deltaY < 0 ? 1.12 : 1 / 1.12, e.clientX, e.clientY); redraw();
+  }, { passive: false });
+  const zoomButton = (factor) => {
+    if (!state.img) return;
+    const r = canvas.getBoundingClientRect();
+    zoomAt(factor, r.left + r.width / 2, r.top + r.height / 2); redraw();
+  };
+  $("zoomIn").addEventListener("click", () => zoomButton(1.25));
+  $("zoomOut").addEventListener("click", () => zoomButton(1 / 1.25));
 
   // save
   $("saveBtn").addEventListener("click", () => {
