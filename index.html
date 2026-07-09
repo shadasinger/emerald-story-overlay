@@ -138,12 +138,7 @@
     width: 100%; padding: 0;
   }
   .field:focus-within { border-color: var(--emerald); box-shadow: 0 0 0 3px rgba(0,199,190,.18); }
-  .btn:focus-visible, .iconbtn:focus-visible, .drop:focus-visible, .seg-btn:focus-visible { outline: 3px solid rgba(0,199,190,.6); outline-offset: 2px; }
-
-  /* Younger / Older toggle */
-  .seg { display: grid; grid-template-columns: 1fr 1fr; gap: 4px; background: var(--card); border: 1px solid var(--line); border-radius: 14px; padding: 4px; }
-  .seg-btn { border: 0; background: transparent; cursor: pointer; font-family: inherit; font-weight: 600; font-size: 14px; letter-spacing: -.01em; color: var(--muted); padding: 9px 0; border-radius: 10px; transition: background .15s ease, color .15s ease; }
-  .seg-btn.is-on { background: var(--ink); color: #fff; }
+  .btn:focus-visible, .iconbtn:focus-visible, .drop:focus-visible { outline: 3px solid rgba(0,199,190,.6); outline-offset: 2px; }
 
   .actions { display: flex; gap: 10px; }
   .btn {
@@ -230,13 +225,9 @@
         <input id="score" type="number" inputmode="numeric" min="0" max="100" value="85" />
       </div>
       <div class="field">
-        <label for="years">Years</label>
-        <input id="years" type="number" inputmode="numeric" min="0" max="99" value="4" />
+        <label for="years" id="yearsLabel">Years younger</label>
+        <input id="years" type="number" min="-99" max="99" value="4" />
       </div>
-    </div>
-    <div class="seg" id="dir" role="group" aria-label="Younger or older">
-      <button type="button" class="seg-btn is-on" id="dirYounger" aria-pressed="true">Younger</button>
-      <button type="button" class="seg-btn" id="dirOlder" aria-pressed="false">Older</button>
     </div>
     <div class="actions">
       <button class="btn primary" id="shareBtn">
@@ -270,12 +261,13 @@
   const DESIGN_H = Math.round(DESIGN_W * 16 / 9); // 9:16 story frame → 1012 x 1799
   const PREVIEW_W = 900, EXPORT_W = 1080;         // preview 900x1600, export 1080x1920 (both 9:16)
   const MINZ = 1, MAXZ = 5;                        // 1 = fills the frame (cover); can't zoom out past it
-  const CTA_BOTTOM = 234;                           // design px from bottom → ≈250px on the 1080x1920 export (clears IG's ~155px non-safe zone)
+  const SAFE = 234;                                 // IG story safe margin (design px) → ≈250px on the 1080x1920 export; applied top (cards) & bottom (CTA)
+  const CTA_BOTTOM = SAFE;
   const INK = "#1c1c1c", WHITE = "#ffffff";
 
   // Two cards, exact Figma positions/sizes (300 x 340, radius 40)
-  const LEFT  = { x: 189, y: 134, w: 300, h: 340, r: 40 };
-  const RIGHT = { x: 555, y: 134, w: 300, h: 340, r: 40 };
+  const LEFT  = { x: 189, y: SAFE, w: 300, h: 340, r: 40 };  // cards pushed down to clear IG's top non-safe zone
+  const RIGHT = { x: 555, y: SAFE, w: 300, h: 340, r: 40 };
 
   // Text placement, relative to each card's top-left (design units). Tunable.
   const T = {
@@ -286,7 +278,7 @@
     years:      { gap: 14, size: 24, lineGap: 30 },        // "years / younger"
   };
 
-  const state = { img: null, score: 85, years: 4, older: false, z: 1, ox: 0, oy: 0 };
+  const state = { img: null, score: 85, years: 4, z: 1, ox: 0, oy: 0 }; // years signed: + younger, − older
   const assets = { c1: { img: new Image(), ok: false }, c2: { img: new Image(), ok: false }, c3: { img: new Image(), ok: false } };
 
   const $ = (id) => document.getElementById(id);
@@ -400,7 +392,7 @@
     c.fillText(sTxt, LEFT.x + T.score.cx, LEFT.y + T.score.cy + fs * 0.03);
 
     // ===== RIGHT — Biological Age =====
-    const older = state.older && state.years > 0;   // 0 stays green (container-2)
+    const older = state.years < 0;                  // negative = older; 0 stays green (container-2)
     const rc = older ? assets.c3 : assets.c2;
     shadow(RIGHT);
     if (rc.ok) { c.save(); roundRect(c, RIGHT.x, RIGHT.y, RIGHT.w, RIGHT.h, RIGHT.r); c.clip(); drawCover(c, rc.img, RIGHT.x, RIGHT.y, RIGHT.w, RIGHT.h); c.restore(); }
@@ -412,7 +404,7 @@
 
     // big number (auto-fit width for 2 digits) — measure with the same tracking it is drawn with
     let big = T.big.size; ls(c, "-2px"); c.font = font(big, 500);
-    const yTxt = String(state.years);
+    const yTxt = String(Math.abs(state.years));
     let bw = c.measureText(yTxt).width;
     if (bw > T.big.maxW) { big *= T.big.maxW / bw; c.font = font(big, 500); bw = c.measureText(yTxt).width; }
     const baseline = RIGHT.y + T.big.baseline;
@@ -523,26 +515,19 @@
   $("file").addEventListener("change", (e) => { if (e.target.files[0]) loadFile(e.target.files[0]); e.target.value = ""; });
 
   const clamp = (v, lo, hi) => Math.max(lo, Math.min(hi, Math.round(v) || 0));
-  function bindNum(id, key, lo, hi) {
+  function bindNum(id, key, lo, hi, after) {
     const el = $(id);
-    // live update while typing (don't rewrite the field mid-edit)
-    el.addEventListener("input", () => { state[key] = clamp(+el.value || 0, lo, hi); redraw(); });
-    // normalise the field to the enforced range once editing ends
-    el.addEventListener("change", () => { el.value = state[key] = clamp(+el.value || 0, lo, hi); redraw(); });
+    const sync = (norm) => { state[key] = clamp(+el.value || 0, lo, hi); if (norm) el.value = state[key]; if (after) after(); redraw(); };
+    el.addEventListener("input", () => sync(false));   // live while typing (don't rewrite mid-edit)
+    el.addEventListener("change", () => sync(true));    // normalise to range once editing ends
   }
   bindNum("score", "score", 0, 100);
-  bindNum("years", "years", 0, 99);
-
-  // Younger / Older direction — older switches the card to container-3 + "older"
-  const dirY = $("dirYounger"), dirO = $("dirOlder");
-  function setDir(older) {
-    state.older = older;
-    dirY.classList.toggle("is-on", !older); dirY.setAttribute("aria-pressed", String(!older));
-    dirO.classList.toggle("is-on", older);  dirO.setAttribute("aria-pressed", String(older));
-    redraw();
-  }
-  dirY.addEventListener("click", () => setDir(false));
-  dirO.addEventListener("click", () => setDir(true));
+  // Years is signed: positive = younger, negative = older. The label follows the sign,
+  // and the card flips to container-3 / "older" for negatives (see render). No toggle needed.
+  const yearsLabel = $("yearsLabel");
+  const updateYearsLabel = () => { yearsLabel.textContent = state.years < 0 ? "Years older" : "Years younger"; };
+  bindNum("years", "years", -99, 99, updateYearsLabel);
+  updateYearsLabel();
 
   // drag & drop + paste
   ["dragenter", "dragover"].forEach((ev) => frame.addEventListener(ev, (e) => { e.preventDefault(); frame.classList.add("hot"); }));
